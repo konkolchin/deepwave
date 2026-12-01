@@ -96,7 +96,7 @@
  * code).
  */
 
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || defined(__HIPCC__)
 #define DW_HOST_DEVICE static __host__ __device__ __forceinline__
 #elif defined(_MSC_VER)
 #define DW_HOST_DEVICE static __forceinline

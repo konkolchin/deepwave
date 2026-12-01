@@ -117,7 +117,7 @@ extern "C" {
  * immediately before the block that closes every one of those handles
  * (mirroring the existing ``CLOSE_FILE`` calls), followed by
  * ``if (storage_err) return 1;``. */
-#ifndef __CUDACC__
+#if !defined(__CUDACC__) && !defined(__HIPCC__)
 /* These per-shot storage macros are CPU-only. CUDA uses stream-aware
  * helpers and ScopedFile ownership in its translation units. */
 #define OPEN_FILE_WRITE(name, grad_cond)                             \
