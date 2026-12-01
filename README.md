@@ -1,3 +1,27 @@
+# HIP on AMD GPUs
+
+This fork adds an opt-in HIP build of the GPU library. `DW_USE_HIP` defaults to off, and a NVIDIA build follows the upstream CMake path. The CUDA sources in the repository stay as they are: the build hipifies them into the build tree and compiles that copy with ROCm clang. Python still uses `.to("cuda")`, which is the device ROCm PyTorch reports.
+
+Install this fork from source on a machine with ROCm. The PyPI Deepwave wheel is the NVIDIA build. These commands were used with ROCm 7.0 and PyTorch 2.10+rocm7.0 on an RX 7900 XTX (`gfx1100`):
+
+```bash
+python -m venv deepwave-hip
+source deepwave-hip/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/rocm7.0
+pip install scikit-build-core ninja cmake
+export ROCM_PATH=/opt/rocm
+export PATH="/opt/rocm/bin:$PATH"
+CMAKE_ARGS="-DDW_USE_HIP=ON -DDW_CUDA_ARCHITECTURES=gfx1100" pip install --no-build-isolation -v .
+```
+
+Set `DW_CUDA_ARCHITECTURES` to the `gfx` name of the GPU. AMD machines build from source. Upstream wheels are built with CUDA nvcc.
+
+One scalar forward shot (2-D, float, accuracy 2, 60 by 60 cells) on that GPU matched the compiled CPU backend of this fork. The max absolute difference was 4.0e-7, which is 1.7e-7 of the larger peak (2.36). The same check, at most 1% of the larger peak, also passed for one elastic shot (2.0e-7 of the peak) and one acoustic-VTI shot (3.8e-7 of the peak).
+
+Upstream is [ar4/deepwave](https://github.com/ar4/deepwave), MIT License.
+
+For questions, write to konkolchin@luxoft.com.
+
 # Deepwave
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.3829886.svg)](https://doi.org/10.5281/zenodo.3829886)
