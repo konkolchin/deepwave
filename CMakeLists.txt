@@ -62,10 +62,16 @@ elseif(DW_USE_HIP)
     # separate language. hipify-perl rewrites the CUDA runtime calls into the
     # build tree; the committed .cu files stay unchanged.
     enable_language(CXX)
-    if(NOT CMAKE_HIP_COMPILER)
-        find_program(DW_HIPCC NAMES hipcc REQUIRED)
-        set(CMAKE_HIP_COMPILER "${DW_HIPCC}" CACHE FILEPATH "HIP compiler" FORCE)
+    # CMake 4 rejects the hipcc wrapper as CMAKE_HIP_COMPILER and asks for
+    # Clang itself. Use the ROCm clang that hipcc drives.
+    if(NOT CMAKE_HIP_COMPILER OR CMAKE_HIP_COMPILER MATCHES "hipcc$")
+        find_program(DW_HIP_CLANG
+            NAMES amdclang++ clang++
+            HINTS /opt/rocm/lib/llvm/bin /opt/rocm/llvm/bin
+            REQUIRED)
+        set(CMAKE_HIP_COMPILER "${DW_HIP_CLANG}" CACHE FILEPATH "ROCm clang used as the HIP compiler" FORCE)
     endif()
+    list(PREPEND CMAKE_PREFIX_PATH "/opt/rocm")
     if(NOT DEFINED DW_CUDA_ARCHITECTURES)
         set(DW_CUDA_ARCHITECTURES "gfx1100" CACHE STRING "Offload architectures for the HIP build (for example gfx1100)" FORCE)
     endif()
