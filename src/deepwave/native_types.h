@@ -16,7 +16,7 @@ static inline bool dw_fits_control_int(int64_t value) {
  * multiplying: assignment to a 64-bit result cannot undo 32-bit wraparound.
  * CUDA's block-size and grid limits bound this product well below INT64_MAX.
  * This host/device helper is also checked without allocating a large grid. */
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || defined(__HIPCC__)
 __host__ __device__
 #endif
     static inline int64_t dw_grid_index(unsigned int block_index,
