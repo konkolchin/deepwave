@@ -20,6 +20,13 @@ option(DW_SANITIZE "Build the CPU object libraries with AddressSanitizer + Undef
 # unit-tested on a CPU-only host, are skipped -- do a full build before release).
 option(DW_SKIP_CUDA "Skip building the CUDA object libraries (CPU-only build)" OFF)
 
+# DW_USE_HIP compiles the same GPU translation units with hipcc for AMD GPUs
+# on ROCm. The CUDA sources stay unchanged. Leave this off for the NVIDIA build.
+option(DW_USE_HIP "Build the GPU object libraries with hipcc for AMD GPUs on ROCm" OFF)
+# Limits the first HIP compile to one scalar variant. The full GPU matrix is
+# the default once that variant links.
+option(DW_HIP_SCALAR_GATE "With DW_USE_HIP, build only scalar 2-D float accuracy 2 on the GPU" OFF)
+
 # DW_FAST_MATH controls whether the CPU/CUDA kernels build with
 # -Ofast/--use_fast_math (IEEE-noncompliant NaN/Inf handling, in exchange
 # for extra speed) or precise -O3. Reassociation is excluded from the
@@ -40,13 +47,36 @@ if(DW_SANITIZE AND NOT DW_SKIP_CUDA)
     message(WARNING "DW_SANITIZE=ON forces a CPU-only build (ASan/UBSan CPU instrumentation and CUDA device code do not mix); enabling DW_SKIP_CUDA.")
     set(DW_SKIP_CUDA ON)
 endif()
+if(DW_USE_HIP AND DW_SKIP_CUDA)
+    message(FATAL_ERROR "DW_USE_HIP requires the GPU object libraries (DW_SKIP_CUDA is ON).")
+endif()
+if(DW_HIP_SCALAR_GATE AND NOT DW_USE_HIP)
+    message(FATAL_ERROR "DW_HIP_SCALAR_GATE is only valid with DW_USE_HIP=ON.")
+endif()
+set(DW_GPU_ENABLED FALSE)
 if(DW_SKIP_CUDA)
     message(STATUS "DW_SKIP_CUDA=ON: building without CUDA support.")
+elseif(DW_USE_HIP)
+    enable_language(CXX)
+    if(NOT CMAKE_CUDA_COMPILER)
+        find_program(DW_HIPCC NAMES hipcc REQUIRED)
+        set(CMAKE_CUDA_COMPILER "${DW_HIPCC}" CACHE FILEPATH "HIP compiler used as the CUDA language compiler" FORCE)
+    endif()
+    if(NOT DEFINED DW_CUDA_ARCHITECTURES)
+        set(DW_CUDA_ARCHITECTURES "gfx1100" CACHE STRING "Offload architectures for the HIP build (for example gfx1100)" FORCE)
+    endif()
+    # hipcc takes --offload-arch. Leave CMake's nvcc architecture flag off;
+    # the GPU object macros add the offload arch themselves.
+    set(CMAKE_CUDA_ARCHITECTURES OFF CACHE STRING "CUDA/HIP architectures" FORCE)
+    enable_language(CUDA)
+    set(DW_GPU_ENABLED TRUE)
+    message(STATUS "DW_USE_HIP=ON: compiling GPU code with ${CMAKE_CUDA_COMPILER} for ${DW_CUDA_ARCHITECTURES}.")
 else()
     find_package(CUDAToolkit)
     if(CUDAToolkit_FOUND)
         enable_language(CXX)
         enable_language(CUDA)
+        set(DW_GPU_ENABLED TRUE)
     else()
         message(WARNING "CUDA not found. Building without CUDA support.")
     endif()
@@ -69,7 +99,7 @@ if(CCACHE_PROGRAM)
     message(STATUS "ccache found: ${CCACHE_PROGRAM}")
     set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
-    if(CUDAToolkit_FOUND)
+    if(DW_GPU_ENABLED)
         set(CMAKE_CUDA_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
     endif()
 else()
@@ -545,7 +575,7 @@ macro(add_deepwave_cpu_pm_object_library BASENAME NDIM ACCURACY DTYPE)
     endif()
 endmacro()
 
-if(CUDAToolkit_FOUND)
+if(DW_GPU_ENABLED)
     # CUDA arch fatbin diet. "all" (CMake's built-in "every
     # architecture this CMake/CUDA release knows about" preset) bakes SASS
     # for architectures no supported PyTorch build can ever dispatch a
@@ -606,7 +636,14 @@ if(CUDAToolkit_FOUND)
         add_library(${TARGET_NAME} OBJECT src/deepwave/${BASENAME}.cu)
         target_compile_definitions(${TARGET_NAME} PRIVATE DW_NDIM=${NDIM} DW_ACCURACY=${ACCURACY} DW_DTYPE=${DTYPE} DW_DEVICE=cuda DW_MPML)
         list(APPEND DEEPWAVE_OBJECTS $<TARGET_OBJECTS:${TARGET_NAME}>)
+        if(DW_USE_HIP)
+        set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES OFF)
+        foreach(DW_OFFLOAD_ARCH ${DW_CUDA_ARCHITECTURES})
+            target_compile_options(${TARGET_NAME} PRIVATE --offload-arch=${DW_OFFLOAD_ARCH})
+        endforeach()
+    else()
         set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES "${DW_CUDA_ARCHITECTURES}")
+    endif()
 
         if(CMAKE_BUILD_TYPE MATCHES Release)
             target_compile_options(${TARGET_NAME} PRIVATE ${CUDA_RELEASE_OPTIONS})
@@ -621,7 +658,14 @@ if(CUDAToolkit_FOUND)
         add_library(${TARGET_NAME} OBJECT src/deepwave/${BASENAME}.cu)
         target_compile_definitions(${TARGET_NAME} PRIVATE DW_NDIM=${NDIM} DW_ACCURACY=${ACCURACY} DW_DTYPE=${DTYPE} DW_DEVICE=cuda)
         list(APPEND DEEPWAVE_OBJECTS $<TARGET_OBJECTS:${TARGET_NAME}>)
+        if(DW_USE_HIP)
+        set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES OFF)
+        foreach(DW_OFFLOAD_ARCH ${DW_CUDA_ARCHITECTURES})
+            target_compile_options(${TARGET_NAME} PRIVATE --offload-arch=${DW_OFFLOAD_ARCH})
+        endforeach()
+    else()
         set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES "${DW_CUDA_ARCHITECTURES}")
+    endif()
 
         if(CMAKE_BUILD_TYPE MATCHES Release)
             target_compile_options(${TARGET_NAME} PRIVATE ${CUDA_RELEASE_OPTIONS})
@@ -639,7 +683,14 @@ if(CUDAToolkit_FOUND)
         add_library(${TARGET_NAME} OBJECT src/deepwave/${BASENAME}.cu)
         target_compile_definitions(${TARGET_NAME} PRIVATE DW_NDIM=${NDIM} DW_ACCURACY=${ACCURACY} DW_DTYPE=${DTYPE} DW_DEVICE=cuda DW_GSLS)
         list(APPEND DEEPWAVE_OBJECTS $<TARGET_OBJECTS:${TARGET_NAME}>)
+        if(DW_USE_HIP)
+        set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES OFF)
+        foreach(DW_OFFLOAD_ARCH ${DW_CUDA_ARCHITECTURES})
+            target_compile_options(${TARGET_NAME} PRIVATE --offload-arch=${DW_OFFLOAD_ARCH})
+        endforeach()
+    else()
         set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES "${DW_CUDA_ARCHITECTURES}")
+    endif()
 
         if(CMAKE_BUILD_TYPE MATCHES Release)
             target_compile_options(${TARGET_NAME} PRIVATE ${CUDA_RELEASE_OPTIONS})
@@ -658,7 +709,14 @@ if(CUDAToolkit_FOUND)
         add_library(${TARGET_NAME} OBJECT src/deepwave/${BASENAME}.cu)
         target_compile_definitions(${TARGET_NAME} PRIVATE DW_NDIM=${NDIM} DW_ACCURACY=${ACCURACY} DW_DTYPE=${DTYPE} DW_DEVICE=cuda DW_PM)
         list(APPEND DEEPWAVE_OBJECTS $<TARGET_OBJECTS:${TARGET_NAME}>)
+        if(DW_USE_HIP)
+        set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES OFF)
+        foreach(DW_OFFLOAD_ARCH ${DW_CUDA_ARCHITECTURES})
+            target_compile_options(${TARGET_NAME} PRIVATE --offload-arch=${DW_OFFLOAD_ARCH})
+        endforeach()
+    else()
         set_target_properties(${TARGET_NAME} PROPERTIES CUDA_ARCHITECTURES "${DW_CUDA_ARCHITECTURES}")
+    endif()
 
         if(CMAKE_BUILD_TYPE MATCHES Release)
             target_compile_options(${TARGET_NAME} PRIVATE ${CUDA_RELEASE_OPTIONS})
@@ -753,37 +811,62 @@ list(APPEND DEEPWAVE_OBJECTS $<TARGET_OBJECTS:cpu_features_obj>)
 
 
 # --- CUDA object libraries ---
-if(CUDAToolkit_FOUND)
+if(DW_GPU_ENABLED)
         if(CMAKE_BUILD_TYPE MATCHES Release)
-            if(DW_FAST_MATH)
-                set(CUDA_RELEASE_OPTIONS --use_fast_math -O3 --restrict)
+            if(DW_USE_HIP)
+                # hipcc rejects nvcc's --use_fast_math, --restrict, and
+                # --compress-mode. Reassociation stays off, matching the CPU
+                # fast-math set.
+                if(DW_FAST_MATH)
+                    set(CUDA_RELEASE_OPTIONS -O3 -ffast-math -fno-associative-math)
+                else()
+                    set(CUDA_RELEASE_OPTIONS -O3)
+                endif()
             else()
-                set(CUDA_RELEASE_OPTIONS -O3 --restrict)
-            endif()
-            # Keep all SASS/PTX targets while reducing the wheel payload.
-            # CUDA 12.8 added nvcc's --compress-mode=size option. CUDA 12.4
-            # still compresses fatbins by default, using its speed-oriented
-            # mode; don't pass an option that this compiler doesn't accept.
-            if(CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA" AND
-               CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
-                list(APPEND CUDA_RELEASE_OPTIONS --compress-mode=size)
+                if(DW_FAST_MATH)
+                    set(CUDA_RELEASE_OPTIONS --use_fast_math -O3 --restrict)
+                else()
+                    set(CUDA_RELEASE_OPTIONS -O3 --restrict)
+                endif()
+                # Keep all SASS/PTX targets while reducing the wheel payload.
+                # CUDA 12.8 added nvcc's --compress-mode=size option. CUDA 12.4
+                # still compresses fatbins by default, using its speed-oriented
+                # mode; don't pass an option that this compiler doesn't accept.
+                if(CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA" AND
+                   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
+                    list(APPEND CUDA_RELEASE_OPTIONS --compress-mode=size)
+                endif()
             endif()
         endif()
         if(NOT WIN32)
             # -fPIC is not a valid option for the MSVC compiler on Windows.
-            list(APPEND CMAKE_CUDA_FLAGS -Xcompiler=-fPIC)
+            # hipcc takes -fPIC directly; nvcc forwards it to the host compiler.
+            if(DW_USE_HIP)
+                list(APPEND CMAKE_CUDA_FLAGS -fPIC)
+            else()
+                list(APPEND CMAKE_CUDA_FLAGS -Xcompiler=-fPIC)
+            endif()
         endif()
 
         # Simple compress CUDA is generic
 
         foreach(NDIM ${NDIMS})
             foreach(DTYPE ${DTYPES})
+                if(DW_HIP_SCALAR_GATE AND NOT (NDIM EQUAL 2 AND DTYPE STREQUAL "float"))
+                    continue()
+                endif()
                 # storage_utils and simple_compress depend on NDIM and DTYPE
 		add_deepwave_cuda_object_library(storage_utils ${NDIM} 2 ${DTYPE})
                 add_deepwave_cuda_object_library(simple_compress ${NDIM} 2 ${DTYPE})
 
             	foreach(ACCURACY ${ACCURACIES})
+                    if(DW_HIP_SCALAR_GATE AND NOT ACCURACY EQUAL 2)
+                        continue()
+                    endif()
 			add_deepwave_cuda_object_library(scalar ${NDIM} ${ACCURACY} ${DTYPE})
+                    if(DW_HIP_SCALAR_GATE)
+                        continue()
+                    endif()
                     	add_deepwave_cuda_object_library(scalar_born ${NDIM} ${ACCURACY} ${DTYPE})
                     	add_deepwave_cuda_object_library(elastic ${NDIM} ${ACCURACY} ${DTYPE})
 						# Parameter-modified free-surface variant (Cao and
@@ -814,10 +897,15 @@ endif()
 # --- End CUDA object libraries ---
 
 # --- Final Library Build ---
-if(CUDAToolkit_FOUND)
+if(DW_GPU_ENABLED)
     list(APPEND DEEPWAVE_OBJECTS src/deepwave/cuda_config_lock.cpp)
 endif()
 add_library(deepwave_C SHARED ${DEEPWAVE_OBJECTS})
+if(DW_USE_HIP)
+    # The shared library mixes C objects with HIP device objects. Link it
+    # with hipcc so the AMD runtime is pulled in.
+    set_target_properties(deepwave_C PROPERTIES LINKER_LANGUAGE CUDA)
+endif()
 if(WIN32)
     set_target_properties(deepwave_C PROPERTIES OUTPUT_NAME "libdeepwave_C")
 endif()
